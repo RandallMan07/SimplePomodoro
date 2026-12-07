@@ -52,6 +52,9 @@ def main():
         theme_file = Path(directory, "omarchy/current/theme/colors.toml")
         theme_file.parent.mkdir(parents=True)
         theme_file.write_text('accent = "#123456"\nbackground = "#ffffff"\nmode = "light"\n')
+        settings_file = Path(directory, "simplepomodoro/settings.json")
+        settings_file.parent.mkdir()
+        settings_file.write_text(json.dumps({"normalize_widget_snap": "off"}))
         window = Window(app)
         window.present()
         window.audio.play_choice = Mock()
@@ -65,6 +68,33 @@ def main():
         assert Adw.StyleManager.get_default().get_color_scheme() == Adw.ColorScheme.FORCE_DARK
         assert window.timer.config == Config()
         assert not hasattr(window, "minimize_button")
+        assert window.normalize_widget_snap
+        assert Gtk.IconTheme.get_for_display(window.get_display()).has_icon(window.settings_button.get_icon_name())
+        window.timer.clock = lambda: 0
+        window.toggle_timer()
+        assert window.timer.running
+        window.settings_button.emit("clicked")
+        settings = window.settings_dialog
+        wait_until(settings.get_mapped)
+        settings.preview.set_area_size((1920, 1080))
+        assert settings.normalize_row.get_active()
+        assert settings.preview.result.get_label() == "Snaps to the left edge"
+        timer = window.timer
+        settings.normalize_row.set_active(False)
+        assert settings.preview.result.get_label() == "Snaps to the top edge"
+        assert json.loads(settings_file.read_text())["normalize_widget_snap"] is False
+        assert window.timer is timer and timer.config == Config() and timer.running
+        initial_point = settings.preview.point
+        assert settings.preview.move_key(None, Gdk.KEY_Right, 0, 0)
+        assert settings.preview.point[0] > initial_point[0]
+        settings.close()
+        wait_until(lambda: not settings.get_mapped())
+        window.settings_button.emit("clicked")
+        wait_until(settings.get_mapped)
+        assert not settings.normalize_row.get_active()
+        settings.close()
+        wait_until(lambda: not settings.get_mapped())
+        window.reset_timer()
         window.budget.set_value(60)
         window.plan()
         assert window.timer.config == Config(50, 10, 1)
@@ -90,6 +120,7 @@ def main():
             assert window.show_widget()
             pump()
             widget = window.summary_widget
+            wait_until(lambda: widget.bar_window.get_mapped() and all(widget.arrow_size))
             assert LayerShell.is_layer_window(widget)
             assert LayerShell.get_layer(widget) == LayerShell.Layer.OVERLAY
             assert LayerShell.get_anchor(widget, LayerShell.Edge.TOP)
@@ -100,7 +131,7 @@ def main():
             assert widget.expanded
             widget.key_pressed(None, Gdk.KEY_Return, 0, 0, "arrow")
             assert widget.persistent_reminder
-            wait_until(lambda: not widget.transitioning and widget.bar_window.get_opacity() > 0.99)
+            wait_until(lambda: not widget.transitioning and widget.bar.get_opacity() > 0.99)
             assert not widget.get_visible()
             assert not widget.get_mapped()
             assert widget.bar_window.get_focus() == widget.pause_button
@@ -119,7 +150,7 @@ def main():
             assert not widget.minimize_button.get_visible()
             assert widget.get_visible()
             assert widget.get_mapped()
-            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_height + SUMMARY_GAP_PX
+            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_size[1] + SUMMARY_GAP_PX
             assert LayerShell.get_keyboard_mode(widget.bar_window) == LayerShell.KeyboardMode.NONE
             widget.pointer_leave()
             widget.pointer_enter()
@@ -134,12 +165,35 @@ def main():
             widget.cancel_collapse()
             widget.collapse()
             assert not widget.expanded
+            widget.pointer_enter()
+            wait_until(lambda: widget.bar.get_opacity() > 0.99)
+            start_x, start_y = widget.arrow_origin
+            horizontal_size = widget.arrow_size
+            summary_size = widget.summary_size
+            drag = Mock()
+            widget.begin_drag(drag, start_x, start_y)
+            assert not widget.expanded and widget.bar.get_opacity() == 0
+            assert widget.bar_window.get_mapped() and widget.summary_size == summary_size
+            drag_y = widget.area_size[1] // 2
+            widget.update_drag(drag, 60 - start_x, drag_y)
+            assert widget.dragging and widget.arrow_origin == (60, drag_y)
+            assert widget.bar.get_opacity() == 0
+            widget.end_drag(drag, 60 - start_x, drag_y)
+            assert not widget.dragging and not widget.persistent_reminder
+            assert widget.arrow.get_icon_name() == "pan-end-symbolic"
+            assert Gtk.IconTheme.get_for_display(widget.get_display()).has_icon(widget.arrow.get_icon_name())
+            assert widget.arrow_size == horizontal_size[::-1]
+            assert widget.arrow_origin == (0, drag_y + (horizontal_size[1] - widget.arrow_size[1]) // 2)
+            assert LayerShell.get_anchor(widget.bar_window, LayerShell.Edge.LEFT)
+            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.LEFT) == widget.arrow_size[0] + SUMMARY_GAP_PX
             widget.open_button.emit("clicked")
             assert window.summary_widget is None
             assert window.get_visible()
             assert window.show_widget()
             pump()
             assert window.summary_widget is not widget
+            wait_until(lambda: window.summary_widget.bar_window.get_mapped())
+            assert window.summary_widget.dock_position == widget.dock_position
             Application.do_activate(app)
             assert window.summary_widget is None
             assert window.get_visible()
@@ -263,6 +317,7 @@ def main():
         assert not window.audio.stop_source
         restored = Window(app)
         restored.present()
+        assert not restored.normalize_widget_snap
         assert restored.warning.get_value_as_int() == 12
         assert restored.sound_selections["phase"] == "builtin:bell"
         assert restored.countdown_enabled
@@ -271,6 +326,7 @@ def main():
             restored.show_widget()
             pump()
             widget = restored.summary_widget
+            wait_until(lambda: widget.bar_window.get_mapped() and all(widget.arrow_size))
             assert LayerShell.is_layer_window(widget)
             assert LayerShell.get_layer(widget) == LayerShell.Layer.OVERLAY
             assert LayerShell.get_anchor(widget, LayerShell.Edge.TOP)
@@ -281,7 +337,7 @@ def main():
             assert widget.expanded
             widget.key_pressed(None, Gdk.KEY_Return, 0, 0, "arrow")
             assert widget.persistent_reminder
-            wait_until(lambda: not widget.transitioning and widget.bar_window.get_opacity() > 0.99)
+            wait_until(lambda: not widget.transitioning and widget.bar.get_opacity() > 0.99)
             assert not widget.get_visible()
             assert not widget.get_mapped()
             assert widget.bar_window.get_focus() == widget.pause_button
@@ -299,7 +355,7 @@ def main():
             assert not widget.expanded
             assert not widget.minimize_button.get_visible()
             assert widget.get_visible() and widget.get_mapped()
-            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_height + SUMMARY_GAP_PX
+            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_size[1] + SUMMARY_GAP_PX
             assert LayerShell.get_keyboard_mode(widget.bar_window) == LayerShell.KeyboardMode.NONE
             widget.pointer_leave()
             widget.pointer_enter()
@@ -403,7 +459,7 @@ def main():
             assert ended in app.get_windows()
             assert "idle test failure" in ended.persistence_status.get_text()
         ended.close()
-        print("PASS: GTK construction, planner, sounds, gallery, theme reload, automatic session restoration and summary widget")
+        print("PASS: GTK construction, planner, settings, sounds, gallery, theme reload, session restoration and summary widget")
     return 0
 
 
