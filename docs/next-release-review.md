@@ -4,9 +4,9 @@ The review branches start from release 0.1.1 at `8d4cbec`. Each feature can be r
 
 | Branch | Commit | Review scope | Status |
 | --- | --- | --- | --- |
-| `hotfix-movable-dropdown` | `b375465` | Dock the compact arrow and choose how edge distance is calculated. | Settings follow-up in review |
-| `hotfix-finish-time` | `8b15567` | Use a local finish time in Find my rhythm. | In review |
-| `hotfix-completion-quote` | `b2d8343` | Add a random quote to the session completion notification. | Pending |
+| `hotfix-movable-dropdown` | `b375465` | Dock the compact arrow and choose how edge distance is calculated. | Approved |
+| `hotfix-finish-time` | `8b15567` | Use a local finish time in Find my rhythm. | Approved |
+| `hotfix-completion-quote` | `b2d8343` | Add a random quote to the session completion notification. | In review |
 
 ## Movable compact widget
 
