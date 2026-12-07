@@ -15,6 +15,7 @@ import cairo
 from .audio import Chimes
 from .core import Config, MAX_PLAN_MINUTES, MIN_PLAN_MINUTES, Timer, propose, propose_until
 from .desktop import capture_for_widget, open_floating, restore_after_widget
+from .quotes import CompletionQuotes, ZENQUOTES_URL
 from .sounds import CountdownCues, SoundLibrary
 from .sound_settings import SoundSettings
 from .theme import ThemeSource, rgb
@@ -57,6 +58,7 @@ class Window(Adw.ApplicationWindow):
         self.session_store = SessionStore(Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "simplepomodoro/session.json")
         self.last_checkpoint_seconds = time.monotonic()
         self.timer = Timer()
+        self.completion_quotes = CompletionQuotes()
         self.audio = Chimes(Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "simplepomodoro")
         self.sound_library = SoundLibrary(self.settings.get("sound_folder"))
         self.sound_selections = self.sound_library.selections(self.settings.get("sound_selections"))
@@ -225,6 +227,8 @@ class Window(Adw.ApplicationWindow):
         if self.session_store.error:
             self.persistence_status.set_text(self.session_store.error)
         self.initializing = False
+        if self.timer.running:
+            self.completion_quotes.prefetch()
         self.update_inhibit()
         self.render()
         # Request the actual content height, then let small screens scroll.
@@ -453,6 +457,7 @@ class Window(Adw.ApplicationWindow):
                 self.countdown_cues.reset()
             self.countdown_cues.prime(self.timer)
             self.timer.start()
+            self.completion_quotes.prefetch()
         self.update_inhibit()
         self.save_session()
         self.render()
@@ -506,9 +511,18 @@ class Window(Adw.ApplicationWindow):
                 self.sound_dialog.stop_test()
             self.play_sound(event)
         if event != "warning":
-            title = "Session complete" if self.timer.finished else "Time to focus" if self.timer.is_work else "Time for a break"
-            notification = Gio.Notification.new(title)
-            notification.set_body("Nicely done. Your planned rounds are complete." if self.timer.finished else f"Round {self.timer.repetition} of {self.timer.config.repetitions}")
+            if event == "complete":
+                notification = Gio.Notification.new("Session complete")
+                quote = self.completion_quotes.take()
+                body = f"“{quote.text}”"
+                if quote.author:
+                    body += f"\n— {quote.author} · ZenQuotes"
+                    notification.add_button("ZenQuotes", "app.open-quote-source")
+                notification.set_body(body + "\nNicely done.")
+            else:
+                title = "Time to focus" if self.timer.is_work else "Time for a break"
+                notification = Gio.Notification.new(title)
+                notification.set_body(f"Round {self.timer.repetition} of {self.timer.config.repetitions}")
             self.get_application().send_notification("phase-change", notification)
 
     def render(self):
@@ -604,6 +618,9 @@ class Window(Adw.ApplicationWindow):
 class Application(Adw.Application):
     def __init__(self):
         super().__init__(application_id="io.github.simplepomodoro.App")
+        quote_source = Gio.SimpleAction.new("open-quote-source", None)
+        quote_source.connect("activate", lambda *_: Gio.AppInfo.launch_default_for_uri_async(ZENQUOTES_URL))
+        self.add_action(quote_source)
 
     def do_activate(self):
         window = next((item for item in self.get_windows() if isinstance(item, Window)), None)
