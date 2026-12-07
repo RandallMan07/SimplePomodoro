@@ -1,0 +1,54 @@
+# Review plan for the next SimplePomodoro release
+
+The review branches start from release 0.1.1 at `8d4cbec`. Each feature can be reviewed and approved independently.
+
+| Branch | Commit | Review scope |
+| --- | --- | --- |
+| `hotfix-movable-dropdown` | `f407ef1` | Drag the compact arrow to dock it at any usable monitor edge. |
+| `hotfix-finish-time` | `8b15567` | Use a local finish time in Find my rhythm. |
+| `hotfix-completion-quote` | `b2d8343` | Add a random quote to the session completion notification. |
+
+## Movable compact widget
+
+The usable monitor area is the reference for docking. It includes the space below the desktop panel and above any reserved dock. Compare the arrow's position to all four edges when the drag ends. The closest edge determines where the arrow attaches and the direction in which the timer summary opens. Keep the along-edge position and give the summary room to open near corners.
+
+Retain the starting top-center location, keyboard controls, hover fade, click-to-pin, and minimize-back interaction. Keep the chosen location when switching between compact and full modes in the same application session. The compact widget continues to use the desktop's Wayland layer-shell support and shares the full window's timer.
+
+## Finish-time planning
+
+Keep the existing minutes input and add a local 24-hour finish time. A clock time earlier than the current clock time means the following day. Work in whole elapsed minutes so the suggested focus and rest rounds fit the time available at the moment of planning. Reuse the current planner's rhythm preferences, rounds and final break. Show the planned finish if started now and the spare time. Start, pause and reset remain under the user's control.
+
+## Completion quote
+
+Add a short, randomly selected quote to the existing session completion notification. Fetch a quote in the background so completion and the chime stay immediate. Use a bundled line when the service is unreachable or a quote is unavailable. Attribute online quotes and link to their source. A session that finished while the app was closed continues to restore silently.
+
+The historical Quote of the Day protocol is RFC 865. The feature uses the ZenQuotes HTTPS API for random selection and encrypted transport.
+
+- [Quote of the Day Protocol](https://www.rfc-editor.org/info/rfc865/)
+- [ZenQuotes API documentation](https://docs.zenquotes.io/zenquotes-documentation/)
+
+## Try each feature
+
+Run `./run.sh` from the feature's sibling worktree under `../SimplePomodoro-worktrees`. Close any other running SimplePomodoro instance before launching a branch. All versions share the application ID. The regular XDG preferences and saved session are used unless you set temporary XDG locations.
+
+1. For docking, click the compact control in the title bar. Drag the arrow near each edge, then release and hover. It should attach to the closest edge and reveal the timer toward the inside of the screen. Click to pin the summary and use its minimize control to bring the arrow back. Open the full timer, enter compact mode again, and check that the edge and position carry over. Dragging stays on the monitor where compact mode was opened. A fresh launch starts at top center. [Top-edge screenshot](screenshots/movable-dropdown-top.png) · [Left-edge screenshot](screenshots/movable-dropdown.png)
+2. For finish time, select **Finish time** under **Have a time limit?**, enter a future time such as `21:00`, and click **Find my rhythm**. Compare the applied focus, rest and round values with the estimated finish and spare time. Try an earlier time to check the tomorrow label and `24:00` to check invalid input. Switch back to **Available minutes** to verify its value. The estimate assumes a start at planning time and an uninterrupted session. [Finish-time planner screenshot](screenshots/finish-time-planner.png)
+3. For quotes, set **Focus** and **Rest** to one minute and **Rounds** to one. Start the session and let the final break end. Check that the **Session complete** desktop notification contains a quote. If the quote came from ZenQuotes, the author and source are included. Run another short session with the network disconnected to see a bundled line. Display and action support depend on the desktop notification daemon. [Online quote preview with test data](screenshots/completion-quote.png) · [Offline quote preview](screenshots/completion-quote-offline.png)
+
+## Verification
+
+| Feature | Unit tests | Graphical checks |
+| --- | --- | --- |
+| Docking | 79 passed | GTK smoke passed on isolated Hyprland and Sway. Real pointer checks on Hyprland covered all four edges, alignment below a reserved panel, inward summary placement, click-to-pin, position reuse, and pointer input to the window underneath. |
+| Finish time | 80 passed | GTK smoke passed on isolated Hyprland and Sway. Tests cover partial minutes, overnight planning, DST gaps and repeated clock times, and returning to the minutes input. |
+| Completion quotes | 78 passed | GTK smoke passed on isolated Hyprland and Sway. Mako received the fallback and a simulated online response through the actual notification path. Invoking its source action dispatched the ZenQuotes link. |
+
+GTK logged an occasional frame-timing warning while remapping the arrow. The pointer and GTK checks completed successfully.
+
+ZenQuotes returned a parseable live response during testing and timed out on subsequent attempts. The notification check for online content used a fixed test response.
+
+Run the unit suite from any worktree with `PYTHONPATH=src /usr/bin/python -m unittest discover -s tests -v`. Run GUI checks with `PYTHONPATH=src /usr/bin/python tests/gtk_smoke.py` from a Wayland graphical session with layer-shell support and gtk4-layer-shell installed.
+
+## Release gate
+
+Review each feature in its persistent sibling worktree before integration. After all selected features are approved, integrate the approved branches, verify the combined application and package, and update the release metadata and changelog. Upload and create a new annotated version tag in the agreed release sequence.
