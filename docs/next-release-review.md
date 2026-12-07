@@ -2,11 +2,11 @@
 
 The review branches start from release 0.1.1 at `8d4cbec`. Each feature can be reviewed and approved independently.
 
-| Branch | Commit | Review scope |
-| --- | --- | --- |
-| `hotfix-movable-dropdown` | `5b0a208` | Drag the compact arrow to dock it at any usable monitor edge. |
-| `hotfix-finish-time` | `8b15567` | Use a local finish time in Find my rhythm. |
-| `hotfix-completion-quote` | `b2d8343` | Add a random quote to the session completion notification. |
+| Branch | Commit | Review scope | Status |
+| --- | --- | --- | --- |
+| `hotfix-movable-dropdown` | `5b0a208` | Drag the compact arrow to dock it at any usable monitor edge. | Approved |
+| `hotfix-finish-time` | `8b15567` | Use a local finish time in Find my rhythm. | In review |
+| `hotfix-completion-quote` | `b2d8343` | Add a random quote to the session completion notification. | Pending |
 
 ## Movable compact widget
 
