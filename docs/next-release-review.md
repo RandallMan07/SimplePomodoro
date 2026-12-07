@@ -4,7 +4,7 @@ The review branches start from release 0.1.1 at `8d4cbec`. Each feature can be r
 
 | Branch | Commit | Review scope |
 | --- | --- | --- |
-| `hotfix-movable-dropdown` | `f407ef1` | Drag the compact arrow to dock it at any usable monitor edge. |
+| `hotfix-movable-dropdown` | `8adb173` | Drag the compact arrow to dock it at any usable monitor edge. |
 | `hotfix-finish-time` | `8b15567` | Use a local finish time in Find my rhythm. |
 | `hotfix-completion-quote` | `b2d8343` | Add a random quote to the session completion notification. |
 
@@ -12,7 +12,7 @@ The review branches start from release 0.1.1 at `8d4cbec`. Each feature can be r
 
 The usable monitor area is the reference for docking. It includes the space below the desktop panel and above any reserved dock. Compare the arrow's position to all four edges when the drag ends. The closest edge determines where the arrow attaches and the direction in which the timer summary opens. Keep the along-edge position and give the summary room to open near corners.
 
-Retain the starting top-center location, keyboard controls, hover fade, click-to-pin, and minimize-back interaction. Keep the chosen location when switching between compact and full modes in the same application session. The compact widget continues to use the desktop's Wayland layer-shell support and shares the full window's timer.
+Keep the original tab footprint on the top and bottom at 46 × 24 logical pixels. Rotate it to 24 × 46 on the left and right so the span along the edge and depth into the screen match. Hide the hover summary on pointer press and keep it hidden while dragging. Retain the starting top-center location, keyboard controls, hover fade, click-to-pin, and minimize-back interaction. Keep the chosen location when switching between compact and full modes in the same application session. The compact widget continues to use the desktop's Wayland layer-shell support and shares the full window's timer.
 
 ## Finish-time planning
 
@@ -31,7 +31,7 @@ The historical Quote of the Day protocol is RFC 865. The feature uses the ZenQuo
 
 Run `./run.sh` from the feature's sibling worktree under `../SimplePomodoro-worktrees`. Close any other running SimplePomodoro instance before launching a branch. All versions share the application ID. The regular XDG preferences and saved session are used unless you set temporary XDG locations.
 
-1. For docking, click the compact control in the title bar. Drag the arrow near each edge, then release and hover. It should attach to the closest edge and reveal the timer toward the inside of the screen. Click to pin the summary and use its minimize control to bring the arrow back. Open the full timer, enter compact mode again, and check that the edge and position carry over. Dragging stays on the monitor where compact mode was opened. A fresh launch starts at top center. [Top-edge screenshot](screenshots/movable-dropdown-top.png) · [Left-edge screenshot](screenshots/movable-dropdown.png)
+1. For docking, click the compact control in the title bar. Hover to show the timer, then press and hold the arrow. The timer should disappear before you move the pointer. Drag near each edge and release. The arrow should attach to the closest edge and keep the same proportions when it rotates. Move off and back to the arrow to reveal the timer toward the inside of the screen. Click to pin the summary and use its minimize control to bring the arrow back. Open the full timer, enter compact mode again, and check that the edge and position carry over. Dragging stays on the monitor where compact mode was opened. A fresh launch starts at top center. [Top-edge screenshot](screenshots/movable-dropdown-top.png) · [Left-edge screenshot](screenshots/movable-dropdown.png)
 2. For finish time, select **Finish time** under **Have a time limit?**, enter a future time such as `21:00`, and click **Find my rhythm**. Compare the applied focus, rest and round values with the estimated finish and spare time. Try an earlier time to check the tomorrow label and `24:00` to check invalid input. Switch back to **Available minutes** to verify its value. The estimate assumes a start at planning time and an uninterrupted session. [Finish-time planner screenshot](screenshots/finish-time-planner.png)
 3. For quotes, set **Focus** and **Rest** to one minute and **Rounds** to one. Start the session and let the final break end. Check that the **Session complete** desktop notification contains a quote. If the quote came from ZenQuotes, the author and source are included. Run another short session with the network disconnected to see a bundled line. Display and action support depend on the desktop notification daemon. [Online quote preview with test data](screenshots/completion-quote.png) · [Offline quote preview](screenshots/completion-quote-offline.png)
 
@@ -39,7 +39,7 @@ Run `./run.sh` from the feature's sibling worktree under `../SimplePomodoro-work
 
 | Feature | Unit tests | Graphical checks |
 | --- | --- | --- |
-| Docking | 79 passed | GTK smoke passed on isolated Hyprland and Sway. Real pointer checks on Hyprland covered all four edges, alignment below a reserved panel, inward summary placement, click-to-pin, position reuse, and pointer input to the window underneath. |
+| Docking | 79 passed | GTK smoke passed on isolated Hyprland and Sway. Real pointer checks on Hyprland covered all four edges, the original and rotated allocations, alignment below a reserved panel, inward summary placement, click-to-pin, position reuse, and pointer input to the window underneath. Screen captures verified the summary clears on press and stays clear while the pointer is held or moving. |
 | Finish time | 80 passed | GTK smoke passed on isolated Hyprland and Sway. Tests cover partial minutes, overnight planning, DST gaps and repeated clock times, and returning to the minutes input. |
 | Completion quotes | 78 passed | GTK smoke passed on isolated Hyprland and Sway. Mako received the fallback and a simulated online response through the actual notification path. Invoking its source action dispatched the ZenQuotes link. |
 
