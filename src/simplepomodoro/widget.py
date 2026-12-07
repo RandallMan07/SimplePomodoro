@@ -1,4 +1,4 @@
-"""Fixed arrow and fading summary layer surfaces sharing the main timer."""
+"""Dockable arrow and fading summary layer surfaces sharing the main timer."""
 from .layer_support import LAYER_LIBRARY
 import gi
 import cairo
@@ -6,6 +6,7 @@ import cairo
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 from .summary import timer_summary
+from .widget_position import keep_inside
 
 LayerShell = None
 if LAYER_LIBRARY is not None:
@@ -19,13 +20,17 @@ FADE_DURATION_SECONDS = 0.16
 LEAVE_GRACE_MS = 180
 SUMMARY_GAP_PX = 6
 LAYOUT_SETTLE_SECONDS = 0.10
+INWARD_DIRECTION = {"top": "down", "right": "left", "bottom": "up", "left": "right"}
+OUTWARD_DIRECTION = {edge: INWARD_DIRECTION[opposite] for edge, opposite in (
+    ("top", "bottom"), ("right", "left"), ("bottom", "top"), ("left", "right"),
+)}
 
 
 def widget_available():
     return LayerShell is not None and LayerShell.is_supported()
 
 
-def prepare_layer(window, owner, namespace, top_margin):
+def prepare_layer(window, owner, namespace):
     window.set_decorated(False)
     window.set_resizable(False)
     window.set_default_size(1, 1)
@@ -33,8 +38,6 @@ def prepare_layer(window, owner, namespace, top_margin):
     LayerShell.init_for_window(window)
     LayerShell.set_namespace(window, namespace)
     LayerShell.set_layer(window, LayerShell.Layer.OVERLAY)
-    LayerShell.set_anchor(window, LayerShell.Edge.TOP, True)
-    LayerShell.set_margin(window, LayerShell.Edge.TOP, top_margin)
     LayerShell.set_exclusive_zone(window, 0)
     LayerShell.set_keyboard_mode(window, LayerShell.KeyboardMode.ON_DEMAND)
     if hasattr(LayerShell, "set_respect_close"):
@@ -58,22 +61,47 @@ class SummaryWidget(Gtk.Window):
         self.transitioning = False
         self.transition_generation = 0
         self.require_fresh_hover = False
-        self.arrow_height = 0
-        self.arrow_layout_surface = None
+        self.dock_position = owner.widget_position
+        self.area_size = (0, 0)
+        self.arrow_size = (0, 0)
+        self.arrow_origin = None
+        self.summary_size = (0, 0)
+        self.drag_origin = None
+        self.drag_pointer = None
+        self.dragging = False
         self.expanded = False
         self.disposed = False
-        prepare_layer(self, owner, "simplepomodoro-arrow", 0)
+        prepare_layer(self, owner, "simplepomodoro-arrow")
+        # A stable surface spanning the usable area provides local pointer
+        # coordinates even while the button moves. Idle input is limited to the button.
+        self.set_resizable(True)
+        for edge in INWARD_DIRECTION:
+            LayerShell.set_anchor(self, getattr(LayerShell.Edge, edge.upper()), True)
         self.connect("close-request", self.on_close)
-        self.arrow = Gtk.Button(icon_name="pan-down-symbolic")
+        self.arrow = Gtk.Button()
+        self.arrow.set_direction(Gtk.TextDirection.LTR)
         self.arrow.add_css_class("summary-arrow")
-        self.arrow.set_tooltip_text("SimplePomodoro · hover to show the timer")
+        self.arrow.add_css_class(self.dock_position.edge)
+        self.arrow.set_cursor_from_name("grab")
         self.arrow.connect("clicked", self.enter_persistent)
-        self.set_child(self.arrow)
+        self.arrow_area = Gtk.Fixed()
+        self.arrow_area.put(self.arrow, 0, 0)
+        overlay = Gtk.Overlay()
+        overlay.add_overlay(self.arrow_area)
+        self.set_child(overlay)
+        self.update_arrow_icon()
+        drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY)
+        drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        drag.connect("drag-begin", self.begin_drag)
+        drag.connect("drag-update", self.update_drag)
+        drag.connect("drag-end", self.end_drag)
+        drag.connect("cancel", self.cancel_drag)
+        self.arrow_area.add_controller(drag)
         self.bar_window = Gtk.Window(application=owner.get_application(), title="SimplePomodoro summary")
-        prepare_layer(self.bar_window, owner, "simplepomodoro-summary", 0)
+        prepare_layer(self.bar_window, owner, "simplepomodoro-summary")
         self.bar_window.set_opacity(0)
         LayerShell.set_keyboard_mode(self.bar_window, LayerShell.KeyboardMode.NONE)
-        self.bar_window.connect("realize", lambda *_: self.set_bar_input(self.expanded))
+        self.bar_window.connect("realize", self.on_summary_realize)
         self.bar_window.connect("close-request", self.on_close)
         self.bar = Gtk.Box(spacing=12)
         self.bar.add_css_class("summary-bar")
@@ -104,29 +132,140 @@ class SummaryWidget(Gtk.Window):
         self.update()
 
     def on_arrow_realize(self, *_):
-        # GtkWidget allocation can still be zero at map time. The surface layout
-        # signal supplies the actual compositor-configured size in logical pixels.
         surface = self.get_surface()
-        if surface != self.arrow_layout_surface:
-            self.arrow_layout_surface = surface
-            surface.connect("layout", self.on_arrow_layout)
+        surface.set_input_region(cairo.Region())
+        surface.connect("layout", self.on_arrow_layout)
 
-    def on_arrow_layout(self, surface, _width, height):
-        if self.disposed or height <= 0:
+    def on_arrow_layout(self, surface, width, height):
+        if self.disposed or min(width, height) <= 1:
             return
         monitor = self.get_display().get_monitor_at_surface(surface)
         if monitor is not None and LayerShell.get_monitor(self.bar_window) != monitor:
             LayerShell.set_monitor(self.bar_window, monitor)
-        self.arrow_height = height
-        summary_top_margin = SUMMARY_GAP_PX if self.persistent_reminder else height + SUMMARY_GAP_PX
-        can_reposition = not self.transitioning or self.bar_window.get_opacity() == 0
-        if can_reposition and LayerShell.get_margin(self.bar_window, LayerShell.Edge.TOP) != summary_top_margin:
-            LayerShell.set_margin(self.bar_window, LayerShell.Edge.TOP, summary_top_margin)
-        # Only map after the arrow has real geometry, so the summary starts
-        # below it with a small gap. Both surfaces stay fixed during hover fades.
+        self.area_size = (width, height)
+        arrow_width = self.arrow.measure(Gtk.Orientation.HORIZONTAL, -1).natural
+        arrow_height = self.arrow.measure(Gtk.Orientation.VERTICAL, arrow_width).natural
+        self.arrow_size = (arrow_width, arrow_height)
+        if not self.dragging and not self.persistent_reminder:
+            self.move_arrow(self.dock_position.origin(self.area_size, self.arrow_size))
+            self.set_arrow_input(True)
+        if not self.transitioning or self.bar_window.get_opacity() == 0:
+            self.position_summary()
         if not self.bar_window.get_visible():
             self.bar_window.set_visible(True)
-            self.set_bar_input(self.expanded)
+
+    def on_summary_realize(self, *_):
+        self.bar_window.get_surface().connect("layout", self.on_summary_layout)
+        self.set_bar_input(self.expanded)
+
+    def on_summary_layout(self, _surface, width, height):
+        self.summary_size = (width, height)
+        if not self.transitioning or self.bar_window.get_opacity() == 0:
+            self.position_summary()
+
+    def position_summary(self):
+        edge = self.dock_position.edge
+        inset = SUMMARY_GAP_PX
+        if not self.persistent_reminder:
+            inset += self.arrow_size[1] if edge in ("top", "bottom") else self.arrow_size[0]
+        x, y = self.dock_position.origin(self.area_size, self.summary_size, inset)
+        width, height = self.summary_size
+        area_width, area_height = self.area_size
+        margins = {
+            "top": {"top": y, "left": x},
+            "bottom": {"bottom": max(0, area_height - height - y), "left": x},
+            "left": {"left": x, "top": y},
+            "right": {"right": max(0, area_width - width - x), "top": y},
+        }[edge]
+        for name in INWARD_DIRECTION:
+            anchor = getattr(LayerShell.Edge, name.upper())
+            anchored = name in margins
+            margin = margins.get(name, 0)
+            if LayerShell.get_anchor(self.bar_window, anchor) != anchored:
+                LayerShell.set_anchor(self.bar_window, anchor, anchored)
+            if LayerShell.get_margin(self.bar_window, anchor) != margin:
+                LayerShell.set_margin(self.bar_window, anchor, margin)
+
+    def move_arrow(self, origin):
+        if origin != self.arrow_origin:
+            self.arrow_origin = origin
+            self.arrow_area.move(self.arrow, *origin)
+
+    def begin_drag(self, _gesture, x, y):
+        if self.disposed or self.transitioning or self.persistent_reminder or self.arrow_origin is None:
+            return
+        self.drag_pointer = (x, y)
+        self.drag_origin = self.arrow_origin
+        self.cancel_collapse()
+        # Keep pointer focus within the work area while the button is down.
+        # Some compositors otherwise break the gesture when the cursor moves
+        # outside the previous input region before the next layout.
+        self.set_arrow_input(True)
+        # Changing a layer's keyboard mode can interrupt an active pointer
+        # gesture on Hyprland. Restore that mode once the gesture finishes.
+        self.set_bar_input(False, update_keyboard=False)
+
+    def update_drag(self, gesture, dx, dy):
+        if self.disposed or self.drag_origin is None:
+            return
+        if not self.dragging:
+            x, y = self.drag_pointer
+            if not self.drag_check_threshold(round(x), round(y), round(x + dx), round(y + dy)):
+                return
+            if not gesture.set_state(Gtk.EventSequenceState.CLAIMED):
+                return
+            self.expanded = False
+            self.update_arrow_icon()
+            if self.fade_id:
+                self.bar_window.remove_tick_callback(self.fade_id)
+                self.fade_id = 0
+            self.bar_window.set_opacity(0)
+            self.dragging = True
+            self.arrow.set_cursor_from_name("grabbing")
+        x, y = self.drag_origin
+        self.move_arrow(keep_inside((x + dx, y + dy), self.area_size, self.arrow_size))
+
+    def end_drag(self, _gesture, dx, dy):
+        if self.disposed or not self.dragging:
+            self.cancel_drag()
+            return
+        x, y = self.drag_origin
+        pointer_x, pointer_y = self.drag_pointer
+        self.arrow.remove_css_class(self.dock_position.edge)
+        self.dock_position = self.dock_position.snap((x + dx, y + dy), self.area_size, self.arrow_size)
+        self.owner.widget_position = self.dock_position
+        self.arrow.add_css_class(self.dock_position.edge)
+        self.update_arrow_icon()
+        self.cancel_drag()
+        x, y = self.arrow_origin
+        width, height = self.arrow_size
+        if x <= pointer_x + dx < x + width and y <= pointer_y + dy < y + height:
+            self.require_fresh_hover = False
+            self.pointer_enter()
+
+    def cancel_drag(self, *_):
+        if self.drag_origin is None:
+            return
+        self.drag_origin = None
+        self.drag_pointer = None
+        was_dragging = self.dragging
+        self.dragging = False
+        if self.disposed or self.transitioning or self.persistent_reminder:
+            return
+        if was_dragging:
+            self.arrow.set_cursor_from_name("grab")
+            self.move_arrow(self.dock_position.origin(self.area_size, self.arrow_size))
+            self.position_summary()
+        self.set_arrow_input(True)
+        self.set_bar_input(self.expanded)
+        if self.expanded and not (self.pointer_windows or self.focus_windows):
+            self.schedule_collapse()
+
+    def update_arrow_icon(self):
+        directions = OUTWARD_DIRECTION if self.expanded else INWARD_DIRECTION
+        direction = directions[self.dock_position.edge]
+        icon_direction = {"left": "start", "right": "end"}.get(direction, direction)
+        self.arrow.set_icon_name(f"pan-{icon_direction}-symbolic")
 
     def add_controllers(self, window, root, name):
         motion = Gtk.EventControllerMotion()
@@ -143,23 +282,34 @@ class SummaryWidget(Gtk.Window):
         keys.connect("key-pressed", self.key_pressed, name)
         root.add_controller(keys)
 
-    def set_bar_input(self, enabled):
+    def set_bar_input(self, enabled, *, update_keyboard=True):
         surface = self.bar_window.get_surface()
         if surface is not None:
             surface.set_input_region(None if enabled else cairo.Region())
-        LayerShell.set_keyboard_mode(self.bar_window, LayerShell.KeyboardMode.ON_DEMAND if enabled else LayerShell.KeyboardMode.NONE)
+        if update_keyboard:
+            mode = LayerShell.KeyboardMode.ON_DEMAND if enabled else LayerShell.KeyboardMode.NONE
+            if LayerShell.get_keyboard_mode(self.bar_window) != mode:
+                LayerShell.set_keyboard_mode(self.bar_window, mode)
 
     def set_arrow_input(self, enabled):
         surface = self.get_surface()
         if surface is not None:
-            surface.set_input_region(None if enabled else cairo.Region())
-        LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.ON_DEMAND if enabled else LayerShell.KeyboardMode.NONE)
+            if enabled and self.drag_origin is not None:
+                region = None
+            elif enabled and self.arrow_origin is not None:
+                region = cairo.Region(cairo.RectangleInt(*self.arrow_origin, *self.arrow_size))
+            else:
+                region = cairo.Region()
+            surface.set_input_region(region)
+        mode = LayerShell.KeyboardMode.ON_DEMAND if enabled else LayerShell.KeyboardMode.NONE
+        if LayerShell.get_keyboard_mode(self) != mode:
+            LayerShell.set_keyboard_mode(self, mode)
 
     def set_expanded(self, expanded):
-        if self.disposed or self.transitioning or self.persistent_reminder or expanded == self.expanded:
+        if self.disposed or self.transitioning or self.persistent_reminder or self.drag_origin is not None or expanded == self.expanded:
             return
         self.expanded = expanded
-        self.arrow.set_icon_name("pan-up-symbolic" if expanded else "pan-down-symbolic")
+        self.update_arrow_icon()
         self.set_bar_input(expanded)
         self.fade_to(1.0 if expanded else 0.0)
 
@@ -173,7 +323,7 @@ class SummaryWidget(Gtk.Window):
         self.fade_id = self.bar_window.add_tick_callback(self.fade_frame)
 
     def enter_persistent(self, *_, keyboard=False):
-        if self.disposed or self.persistent_reminder or self.transitioning:
+        if self.disposed or self.persistent_reminder or self.transitioning or self.dragging:
             return
         self.persistent_reminder = True
         self.focus_reminder_controls = keyboard
@@ -209,11 +359,10 @@ class SummaryWidget(Gtk.Window):
         # Resize/reanchor only while completely transparent, then wait for stable
         # allocations before fading in. The summary itself is never remapped.
         self.minimize_button.set_visible(self.persistent_reminder)
-        margin = SUMMARY_GAP_PX if self.persistent_reminder else self.arrow_height + SUMMARY_GAP_PX
-        LayerShell.set_margin(self.bar_window, LayerShell.Edge.TOP, margin)
+        self.position_summary()
         if not self.persistent_reminder:
             self.expanded = False
-            self.arrow.set_icon_name("pan-down-symbolic")
+            self.update_arrow_icon()
             self.set_visible(True)
             self.set_arrow_input(True)
         self.settle_started_us = None
@@ -277,7 +426,7 @@ class SummaryWidget(Gtk.Window):
 
     def pointer_enter(self, name="arrow"):
         self.pointer_windows.add(name)
-        if self.transitioning or self.persistent_reminder or self.require_fresh_hover:
+        if self.transitioning or self.persistent_reminder or self.require_fresh_hover or self.dragging:
             return
         self.cancel_collapse()
         self.set_expanded(True)
@@ -303,7 +452,7 @@ class SummaryWidget(Gtk.Window):
 
     def schedule_collapse(self):
         self.cancel_collapse()
-        if self.transitioning or self.persistent_reminder:
+        if self.transitioning or self.persistent_reminder or self.drag_origin is not None:
             return
         self.collapse_id = GLib.timeout_add(LEAVE_GRACE_MS, self.collapse)
 
@@ -320,7 +469,8 @@ class SummaryWidget(Gtk.Window):
         if name == "arrow" and keyval in (Gdk.KEY_Return, Gdk.KEY_space):
             self.enter_persistent(keyboard=True)
             return True
-        if name == "arrow" and keyval in (Gdk.KEY_Down, Gdk.KEY_Tab):
+        inward_key = getattr(Gdk, f"KEY_{INWARD_DIRECTION[self.dock_position.edge].capitalize()}")
+        if name == "arrow" and keyval in (inward_key, Gdk.KEY_Tab):
             self.set_expanded(True)
             self.bar_window.present()
             self.bar_window.set_focus_visible(True)
@@ -337,7 +487,7 @@ class SummaryWidget(Gtk.Window):
             window.remove_css_class("rest")
             if not self.owner.timer.is_work:
                 window.add_css_class("rest")
-        self.arrow.set_tooltip_text(f"{summary.phase} · {summary.clock} · {summary.detail}\nHover to show the timer")
+        self.arrow.set_tooltip_text(f"{summary.phase} · {summary.clock} · {summary.detail}\nHover to show the timer or drag to move it")
 
     def on_close(self, *_):
         self.owner.restore_main()

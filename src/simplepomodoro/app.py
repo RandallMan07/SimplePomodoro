@@ -20,6 +20,7 @@ from .sound_settings import SoundSettings
 from .theme import ThemeSource, rgb
 from .session import SessionStore
 from .widget import SummaryWidget, widget_available
+from .widget_position import DockPosition
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,6 +43,7 @@ class Window(Adw.ApplicationWindow):
         self.reload_theme(force=True)
         self.theme_timeout_id = GLib.timeout_add_seconds(2, self.reload_theme)
         self.summary_widget = None
+        self.widget_position = DockPosition()
         self.widget_cycle = 0
         self.widget_capture_pending = False
         self.saved_window_state = None
@@ -67,7 +69,7 @@ class Window(Adw.ApplicationWindow):
         header.set_title_widget(Gtk.Box())
         header.set_decoration_layout(":close")
         self.compact_button = Gtk.Button(icon_name="pan-up-symbolic")
-        self.compact_button.set_tooltip_text("Show the top-center timer widget")
+        self.compact_button.set_tooltip_text("Show the compact timer widget")
         self.compact_button.connect("clicked", self.show_widget)
         supported = widget_available()
         self.compact_button.set_sensitive(supported)
@@ -221,7 +223,7 @@ class Window(Adw.ApplicationWindow):
 
     def show_widget(self, *_):
         if not widget_available():
-            self.status.set_text("The top-center widget needs gtk4-layer-shell and a compatible Wayland desktop.")
+            self.status.set_text("The compact widget needs gtk4-layer-shell and a compatible Wayland desktop.")
             return False
         if self.summary_widget is not None or self.widget_capture_pending:
             return True

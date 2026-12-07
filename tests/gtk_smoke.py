@@ -90,6 +90,7 @@ def main():
             assert window.show_widget()
             pump()
             widget = window.summary_widget
+            wait_until(lambda: widget.bar_window.get_mapped() and all(widget.arrow_size))
             assert LayerShell.is_layer_window(widget)
             assert LayerShell.get_layer(widget) == LayerShell.Layer.OVERLAY
             assert LayerShell.get_anchor(widget, LayerShell.Edge.TOP)
@@ -119,7 +120,7 @@ def main():
             assert not widget.minimize_button.get_visible()
             assert widget.get_visible()
             assert widget.get_mapped()
-            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_height + SUMMARY_GAP_PX
+            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_size[1] + SUMMARY_GAP_PX
             assert LayerShell.get_keyboard_mode(widget.bar_window) == LayerShell.KeyboardMode.NONE
             widget.pointer_leave()
             widget.pointer_enter()
@@ -134,12 +135,27 @@ def main():
             widget.cancel_collapse()
             widget.collapse()
             assert not widget.expanded
+            start_x, start_y = widget.arrow_origin
+            drag = Mock()
+            widget.begin_drag(drag, start_x, start_y)
+            drag_y = widget.area_size[1] // 2
+            widget.update_drag(drag, 60 - start_x, drag_y)
+            assert widget.dragging and widget.arrow_origin == (60, drag_y)
+            widget.end_drag(drag, 60 - start_x, drag_y)
+            assert not widget.dragging and not widget.persistent_reminder
+            assert widget.arrow.get_icon_name() == "pan-end-symbolic"
+            assert Gtk.IconTheme.get_for_display(widget.get_display()).has_icon(widget.arrow.get_icon_name())
+            assert widget.arrow_origin == (0, drag_y)
+            assert LayerShell.get_anchor(widget.bar_window, LayerShell.Edge.LEFT)
+            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.LEFT) == widget.arrow_size[0] + SUMMARY_GAP_PX
             widget.open_button.emit("clicked")
             assert window.summary_widget is None
             assert window.get_visible()
             assert window.show_widget()
             pump()
             assert window.summary_widget is not widget
+            wait_until(lambda: window.summary_widget.bar_window.get_mapped())
+            assert window.summary_widget.dock_position == widget.dock_position
             Application.do_activate(app)
             assert window.summary_widget is None
             assert window.get_visible()
@@ -271,6 +287,7 @@ def main():
             restored.show_widget()
             pump()
             widget = restored.summary_widget
+            wait_until(lambda: widget.bar_window.get_mapped() and all(widget.arrow_size))
             assert LayerShell.is_layer_window(widget)
             assert LayerShell.get_layer(widget) == LayerShell.Layer.OVERLAY
             assert LayerShell.get_anchor(widget, LayerShell.Edge.TOP)
@@ -299,7 +316,7 @@ def main():
             assert not widget.expanded
             assert not widget.minimize_button.get_visible()
             assert widget.get_visible() and widget.get_mapped()
-            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_height + SUMMARY_GAP_PX
+            assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.TOP) == widget.arrow_size[1] + SUMMARY_GAP_PX
             assert LayerShell.get_keyboard_mode(widget.bar_window) == LayerShell.KeyboardMode.NONE
             widget.pointer_leave()
             widget.pointer_enter()
