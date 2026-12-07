@@ -101,7 +101,7 @@ def main():
             assert widget.expanded
             widget.key_pressed(None, Gdk.KEY_Return, 0, 0, "arrow")
             assert widget.persistent_reminder
-            wait_until(lambda: not widget.transitioning and widget.bar_window.get_opacity() > 0.99)
+            wait_until(lambda: not widget.transitioning and widget.bar.get_opacity() > 0.99)
             assert not widget.get_visible()
             assert not widget.get_mapped()
             assert widget.bar_window.get_focus() == widget.pause_button
@@ -135,17 +135,25 @@ def main():
             widget.cancel_collapse()
             widget.collapse()
             assert not widget.expanded
+            widget.pointer_enter()
+            wait_until(lambda: widget.bar.get_opacity() > 0.99)
             start_x, start_y = widget.arrow_origin
+            horizontal_size = widget.arrow_size
+            summary_size = widget.summary_size
             drag = Mock()
             widget.begin_drag(drag, start_x, start_y)
+            assert not widget.expanded and widget.bar.get_opacity() == 0
+            assert widget.bar_window.get_mapped() and widget.summary_size == summary_size
             drag_y = widget.area_size[1] // 2
             widget.update_drag(drag, 60 - start_x, drag_y)
             assert widget.dragging and widget.arrow_origin == (60, drag_y)
+            assert widget.bar.get_opacity() == 0
             widget.end_drag(drag, 60 - start_x, drag_y)
             assert not widget.dragging and not widget.persistent_reminder
             assert widget.arrow.get_icon_name() == "pan-end-symbolic"
             assert Gtk.IconTheme.get_for_display(widget.get_display()).has_icon(widget.arrow.get_icon_name())
-            assert widget.arrow_origin == (0, drag_y)
+            assert widget.arrow_size == horizontal_size[::-1]
+            assert widget.arrow_origin == (0, drag_y + (horizontal_size[1] - widget.arrow_size[1]) // 2)
             assert LayerShell.get_anchor(widget.bar_window, LayerShell.Edge.LEFT)
             assert LayerShell.get_margin(widget.bar_window, LayerShell.Edge.LEFT) == widget.arrow_size[0] + SUMMARY_GAP_PX
             widget.open_button.emit("clicked")
@@ -298,7 +306,7 @@ def main():
             assert widget.expanded
             widget.key_pressed(None, Gdk.KEY_Return, 0, 0, "arrow")
             assert widget.persistent_reminder
-            wait_until(lambda: not widget.transitioning and widget.bar_window.get_opacity() > 0.99)
+            wait_until(lambda: not widget.transitioning and widget.bar.get_opacity() > 0.99)
             assert not widget.get_visible()
             assert not widget.get_mapped()
             assert widget.bar_window.get_focus() == widget.pause_button

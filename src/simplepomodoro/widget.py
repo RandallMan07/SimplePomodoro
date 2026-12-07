@@ -99,13 +99,18 @@ class SummaryWidget(Gtk.Window):
         self.arrow_area.add_controller(drag)
         self.bar_window = Gtk.Window(application=owner.get_application(), title="SimplePomodoro summary")
         prepare_layer(self.bar_window, owner, "simplepomodoro-summary")
-        self.bar_window.set_opacity(0)
         LayerShell.set_keyboard_mode(self.bar_window, LayerShell.KeyboardMode.NONE)
         self.bar_window.connect("realize", self.on_summary_realize)
         self.bar_window.connect("close-request", self.on_close)
         self.bar = Gtk.Box(spacing=12)
         self.bar.add_css_class("summary-bar")
-        self.bar_window.set_child(self.bar)
+        self.bar.set_opacity(0)
+        backing = Gtk.DrawingArea(can_target=False)
+        backing.set_draw_func(self.clear_summary_background)
+        summary = Gtk.Overlay(child=backing)
+        summary.add_overlay(self.bar)
+        summary.set_measure_overlay(self.bar, True)
+        self.bar_window.set_child(summary)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         self.state_label = Gtk.Label(xalign=0)
         self.state_label.add_css_class("summary-state")
@@ -131,6 +136,12 @@ class SummaryWidget(Gtk.Window):
         self.connect("realize", self.on_arrow_realize)
         self.update()
 
+    @staticmethod
+    def clear_summary_background(_area, cr, _width, _height):
+        # Submit a cleared buffer even when there is no visible summary content.
+        cr.set_operator(cairo.OPERATOR_CLEAR)
+        cr.paint()
+
     def on_arrow_realize(self, *_):
         surface = self.get_surface()
         surface.set_input_region(cairo.Region())
@@ -149,7 +160,7 @@ class SummaryWidget(Gtk.Window):
         if not self.dragging and not self.persistent_reminder:
             self.move_arrow(self.dock_position.origin(self.area_size, self.arrow_size))
             self.set_arrow_input(True)
-        if not self.transitioning or self.bar_window.get_opacity() == 0:
+        if not self.transitioning or self.bar.get_opacity() == 0:
             self.position_summary()
         if not self.bar_window.get_visible():
             self.bar_window.set_visible(True)
@@ -160,7 +171,7 @@ class SummaryWidget(Gtk.Window):
 
     def on_summary_layout(self, _surface, width, height):
         self.summary_size = (width, height)
-        if not self.transitioning or self.bar_window.get_opacity() == 0:
+        if not self.transitioning or self.bar.get_opacity() == 0:
             self.position_summary()
 
     def position_summary(self):
@@ -204,6 +215,11 @@ class SummaryWidget(Gtk.Window):
         # Changing a layer's keyboard mode can interrupt an active pointer
         # gesture on Hyprland. Restore that mode once the gesture finishes.
         self.set_bar_input(False, update_keyboard=False)
+        self.expanded = False
+        self.update_arrow_icon()
+        self.stop_fade()
+        # Hide the content without resizing or unmapping its layer.
+        self.bar.set_opacity(0)
 
     def update_drag(self, gesture, dx, dy):
         if self.disposed or self.drag_origin is None:
@@ -214,12 +230,6 @@ class SummaryWidget(Gtk.Window):
                 return
             if not gesture.set_state(Gtk.EventSequenceState.CLAIMED):
                 return
-            self.expanded = False
-            self.update_arrow_icon()
-            if self.fade_id:
-                self.bar_window.remove_tick_callback(self.fade_id)
-                self.fade_id = 0
-            self.bar_window.set_opacity(0)
             self.dragging = True
             self.arrow.set_cursor_from_name("grabbing")
         x, y = self.drag_origin
@@ -231,17 +241,20 @@ class SummaryWidget(Gtk.Window):
             return
         x, y = self.drag_origin
         pointer_x, pointer_y = self.drag_pointer
-        self.arrow.remove_css_class(self.dock_position.edge)
+        previous_edge = self.dock_position.edge
+        self.arrow.remove_css_class(previous_edge)
         self.dock_position = self.dock_position.snap((x + dx, y + dy), self.area_size, self.arrow_size)
         self.owner.widget_position = self.dock_position
-        self.arrow.add_css_class(self.dock_position.edge)
+        edge = self.dock_position.edge
+        self.arrow.add_css_class(edge)
+        if (previous_edge in ("left", "right")) != (edge in ("left", "right")):
+            # GTK recalculates the transposed CSS size on the next layout.
+            self.arrow_size = self.arrow_size[::-1]
         self.update_arrow_icon()
-        self.cancel_drag()
-        x, y = self.arrow_origin
+        x, y = self.dock_position.origin(self.area_size, self.arrow_size)
         width, height = self.arrow_size
-        if x <= pointer_x + dx < x + width and y <= pointer_y + dy < y + height:
-            self.require_fresh_hover = False
-            self.pointer_enter()
+        self.require_fresh_hover = x <= pointer_x + dx < x + width and y <= pointer_y + dy < y + height
+        self.cancel_drag()
 
     def cancel_drag(self, *_):
         if self.drag_origin is None:
@@ -313,11 +326,16 @@ class SummaryWidget(Gtk.Window):
         self.set_bar_input(expanded)
         self.fade_to(1.0 if expanded else 0.0)
 
-    def fade_to(self, opacity, complete=None):
+    def stop_fade(self):
         if self.fade_id:
             self.bar_window.remove_tick_callback(self.fade_id)
+            self.fade_id = 0
+        self.fade_complete = None
+
+    def fade_to(self, opacity, complete=None):
+        self.stop_fade()
         self.fade_complete = complete
-        self.fade_start_opacity = self.bar_window.get_opacity()
+        self.fade_start_opacity = self.bar.get_opacity()
         self.fade_target_opacity = opacity
         self.fade_started_us = None
         self.fade_id = self.bar_window.add_tick_callback(self.fade_frame)
@@ -409,7 +427,7 @@ class SummaryWidget(Gtk.Window):
             self.fade_started_us = now_us
         fraction = min(1.0, (now_us - self.fade_started_us) / (FADE_DURATION_SECONDS * 1000000))
         eased = fraction * fraction * (3 - 2 * fraction)
-        self.bar_window.set_opacity(self.fade_start_opacity + (self.fade_target_opacity - self.fade_start_opacity) * eased)
+        self.bar.set_opacity(self.fade_start_opacity + (self.fade_target_opacity - self.fade_start_opacity) * eased)
         if fraction >= 1:
             self.fade_id = 0
             complete = self.fade_complete
@@ -500,8 +518,6 @@ class SummaryWidget(Gtk.Window):
         if self.settle_id:
             self.bar_window.remove_tick_callback(self.settle_id)
             self.settle_id = 0
-        if self.fade_id:
-            self.bar_window.remove_tick_callback(self.fade_id)
-            self.fade_id = 0
+        self.stop_fade()
         self.bar_window.destroy()
         self.destroy()
