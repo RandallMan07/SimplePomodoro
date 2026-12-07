@@ -39,6 +39,24 @@ class WidgetPositionTests(unittest.TestCase):
     def test_corner_tie_preserves_current_edge(self):
         self.assertEqual(DockPosition("right").snap((5000, -50), self.area, self.arrow).edge, "right")
 
+    def test_nearest_edge_accounts_for_work_area_aspect_ratio(self):
+        cases = (
+            ((1920, 1080), (330, 200), "left", (0, 200)),
+            ((3440, 1440), (2894, 300), "right", (3394, 300)),
+            ((1080, 1920), (250, 350), "top", (250, 0)),
+            ((1080, 1920), (250, 1546), "bottom", (250, 1896)),
+        )
+        for area, origin, expected_edge, expected_origin in cases:
+            with self.subTest(area=area, origin=origin):
+                position = DockPosition().snap(origin, area, self.arrow)
+                self.assertEqual(position.edge, expected_edge)
+                self.assertEqual(position.origin(area, self.arrow), expected_origin)
+
+    def test_normalized_tie_preserves_current_edge(self):
+        for edge in ("top", "left"):
+            with self.subTest(edge=edge):
+                self.assertEqual(DockPosition(edge).snap((384, 216), (1920, 1080), self.arrow).edge, edge)
+
     def test_fraction_scales_to_a_different_work_area(self):
         position = DockPosition("left", 0.75)
         self.assertEqual(position.origin((1080, 1800), self.arrow), (0, 1338))
