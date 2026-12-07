@@ -25,17 +25,20 @@ class DockPosition:
             y = self.fraction * area_height - height / 2
         return keep_inside((x, y), area_size, widget_size)
 
-    def snap(self, origin, area_size, widget_size):
+    def snap(self, origin, area_size, widget_size, *, normalize=True):
         area_width, area_height = area_size
         width, height = widget_size
         x, y = keep_inside(origin, area_size, widget_size)
-        # Compare gaps in a unit square before positioning in logical pixels.
         gaps = {
-            "top": y / area_height,
-            "right": (area_width - x - width) / area_width,
-            "bottom": (area_height - y - height) / area_height,
-            "left": x / area_width,
+            "top": y,
+            "right": area_width - x - width,
+            "bottom": area_height - y - height,
+            "left": x,
         }
+        # Compare gaps in a unit square before positioning in logical pixels.
+        if normalize:
+            for edge in gaps:
+                gaps[edge] /= area_height if edge in ("top", "bottom") else area_width
         edge = min(gaps, key=lambda edge: (gaps[edge], edge != self.edge))
         fraction = (x + width / 2) / area_width if edge in ("top", "bottom") else (y + height / 2) / area_height
         return DockPosition(edge, fraction)

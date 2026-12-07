@@ -57,6 +57,14 @@ class WidgetPositionTests(unittest.TestCase):
             with self.subTest(edge=edge):
                 self.assertEqual(DockPosition(edge).snap((384, 216), (1920, 1080), self.arrow).edge, edge)
 
+    def test_disabling_normalization_compares_logical_pixel_gaps(self):
+        area = (1920, 1080)
+        position = DockPosition().snap((330, 200), area, self.arrow, normalize=False)
+        self.assertEqual(position.edge, "top")
+        self.assertEqual(position.origin(area, self.arrow), (330, 0))
+        tied = DockPosition("left").snap((200, 200), area, self.arrow, normalize=False)
+        self.assertEqual(tied.edge, "left")
+
     def test_fraction_scales_to_a_different_work_area(self):
         position = DockPosition("left", 0.75)
         self.assertEqual(position.origin((1080, 1800), self.arrow), (0, 1338))

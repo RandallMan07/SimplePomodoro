@@ -19,6 +19,7 @@ from .sounds import CountdownCues, SoundLibrary
 from .sound_settings import SoundSettings
 from .theme import ThemeSource, rgb
 from .session import SessionStore
+from .settings_dialog import SettingsDialog
 from .widget import SummaryWidget, widget_available
 from .widget_position import DockPosition
 
@@ -36,6 +37,7 @@ class Window(Adw.ApplicationWindow):
     def __init__(self, application):
         super().__init__(application=application, title="SimplePomodoro")
         self.set_icon_name("io.github.simplepomodoro.App")
+        self.settings_dialog = None
         self.theme_source = ThemeSource()
         self.theme_provider = Gtk.CssProvider()
         self.theme_css = (ROOT / "assets/style.css").read_text()
@@ -50,6 +52,7 @@ class Window(Adw.ApplicationWindow):
         self.closed = False
         self.settings_file = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "simplepomodoro/settings.json"
         self.settings = self.load_settings()
+        self.normalize_widget_snap = self.settings.get("normalize_widget_snap") is not False
         self.initializing = True
         self.session_store = SessionStore(Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "simplepomodoro/session.json")
         self.last_checkpoint_seconds = time.monotonic()
@@ -76,6 +79,10 @@ class Window(Adw.ApplicationWindow):
         if not supported:
             self.compact_button.set_tooltip_text("Widget requires gtk4-layer-shell and a Wayland compositor supporting layer shell")
         header.pack_end(self.compact_button)
+        self.settings_button = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text="Settings")
+        self.settings_button.update_property([Gtk.AccessibleProperty.LABEL], ["Settings"])
+        self.settings_button.connect("clicked", self.show_settings)
+        header.pack_end(self.settings_button)
         outer.append(header)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, propagate_natural_height=True)
         outer.append(scroll)
@@ -219,6 +226,8 @@ class Window(Adw.ApplicationWindow):
             Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT if self.palette.light else Adw.ColorScheme.FORCE_DARK)
             if hasattr(self, "ring"):
                 self.ring.queue_draw()
+            if self.settings_dialog is not None:
+                self.settings_dialog.preview.canvas.queue_draw()
         return GLib.SOURCE_CONTINUE
 
     def show_widget(self, *_):
@@ -296,7 +305,7 @@ class Window(Adw.ApplicationWindow):
     def save_settings(self):
         data = dict(work=self.work.get_value_as_int(), rest=self.rest.get_value_as_int(), repetitions=self.repetitions.get_value_as_int(), budget=self.budget.get_value_as_int(), warning=self.warning.get_value_as_int(), sound=self.sound.get_active(), volume=self.volume.get_value())
         data.update(sound_folder=str(self.sound_library.directory), sound_selections=self.sound_selections,
-                    countdown_enabled=self.countdown_enabled)
+                    countdown_enabled=self.countdown_enabled, normalize_widget_snap=self.normalize_widget_snap)
         try:
             self.settings_file.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.settings_file.with_suffix(".tmp")
@@ -304,6 +313,8 @@ class Window(Adw.ApplicationWindow):
             temporary.replace(self.settings_file)
         except OSError:
             self.status.set_text("Settings could not be saved. You can still use the timer.")
+            return False
+        return True
 
     def config_changed(self, *_):
         if getattr(self, "loading", False):
@@ -341,6 +352,12 @@ class Window(Adw.ApplicationWindow):
         if self.sound_dialog is None:
             self.sound_dialog = SoundSettings(self)
         self.sound_dialog.present(self)
+
+    def show_settings(self, *_):
+        if self.settings_dialog is None:
+            self.settings_dialog = SettingsDialog(self)
+        self.settings_dialog.refresh_monitor()
+        self.settings_dialog.present(self)
 
     def stop_sound_preview(self):
         if self.sound_dialog:
@@ -514,6 +531,8 @@ class Window(Adw.ApplicationWindow):
         if self.sound_dialog:
             self.sound_dialog.cancel_gallery()
             self.sound_dialog.close()
+        if self.settings_dialog is not None and self.settings_dialog.get_mapped():
+            self.settings_dialog.close()
         GLib.source_remove(self.timeout_id)
         GLib.source_remove(self.theme_timeout_id)
         Gtk.StyleContext.remove_provider_for_display(self.get_display(), self.theme_provider)

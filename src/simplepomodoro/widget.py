@@ -243,7 +243,9 @@ class SummaryWidget(Gtk.Window):
         pointer_x, pointer_y = self.drag_pointer
         previous_edge = self.dock_position.edge
         self.arrow.remove_css_class(previous_edge)
-        self.dock_position = self.dock_position.snap((x + dx, y + dy), self.area_size, self.arrow_size)
+        self.dock_position = self.dock_position.snap(
+            (x + dx, y + dy), self.area_size, self.arrow_size, normalize=self.owner.normalize_widget_snap
+        )
         self.owner.widget_position = self.dock_position
         edge = self.dock_position.edge
         self.arrow.add_css_class(edge)

@@ -52,6 +52,9 @@ def main():
         theme_file = Path(directory, "omarchy/current/theme/colors.toml")
         theme_file.parent.mkdir(parents=True)
         theme_file.write_text('accent = "#123456"\nbackground = "#ffffff"\nmode = "light"\n')
+        settings_file = Path(directory, "simplepomodoro/settings.json")
+        settings_file.parent.mkdir()
+        settings_file.write_text(json.dumps({"normalize_widget_snap": "off"}))
         window = Window(app)
         window.present()
         window.audio.play_choice = Mock()
@@ -65,6 +68,33 @@ def main():
         assert Adw.StyleManager.get_default().get_color_scheme() == Adw.ColorScheme.FORCE_DARK
         assert window.timer.config == Config()
         assert not hasattr(window, "minimize_button")
+        assert window.normalize_widget_snap
+        assert Gtk.IconTheme.get_for_display(window.get_display()).has_icon(window.settings_button.get_icon_name())
+        window.timer.clock = lambda: 0
+        window.toggle_timer()
+        assert window.timer.running
+        window.settings_button.emit("clicked")
+        settings = window.settings_dialog
+        wait_until(settings.get_mapped)
+        settings.preview.set_area_size((1920, 1080))
+        assert settings.normalize_row.get_active()
+        assert settings.preview.result.get_label() == "Snaps to the left edge"
+        timer = window.timer
+        settings.normalize_row.set_active(False)
+        assert settings.preview.result.get_label() == "Snaps to the top edge"
+        assert json.loads(settings_file.read_text())["normalize_widget_snap"] is False
+        assert window.timer is timer and timer.config == Config() and timer.running
+        initial_point = settings.preview.point
+        assert settings.preview.move_key(None, Gdk.KEY_Right, 0, 0)
+        assert settings.preview.point[0] > initial_point[0]
+        settings.close()
+        wait_until(lambda: not settings.get_mapped())
+        window.settings_button.emit("clicked")
+        wait_until(settings.get_mapped)
+        assert not settings.normalize_row.get_active()
+        settings.close()
+        wait_until(lambda: not settings.get_mapped())
+        window.reset_timer()
         window.budget.set_value(60)
         window.plan()
         assert window.timer.config == Config(50, 10, 1)
@@ -287,6 +317,7 @@ def main():
         assert not window.audio.stop_source
         restored = Window(app)
         restored.present()
+        assert not restored.normalize_widget_snap
         assert restored.warning.get_value_as_int() == 12
         assert restored.sound_selections["phase"] == "builtin:bell"
         assert restored.countdown_enabled
@@ -428,7 +459,7 @@ def main():
             assert ended in app.get_windows()
             assert "idle test failure" in ended.persistence_status.get_text()
         ended.close()
-        print("PASS: GTK construction, planner, sounds, gallery, theme reload, automatic session restoration and summary widget")
+        print("PASS: GTK construction, planner, settings, sounds, gallery, theme reload, session restoration and summary widget")
     return 0
 
 
