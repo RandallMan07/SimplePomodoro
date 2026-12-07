@@ -1,5 +1,9 @@
+from datetime import datetime
+import os
+import time
 import unittest
-from simplepomodoro.core import Config, Timer, propose
+from unittest.mock import patch
+from simplepomodoro.core import Config, Timer, propose, propose_until
 
 
 class Clock:
@@ -151,6 +155,67 @@ class PlannerTests(unittest.TestCase):
         for args in ((0, 10, 2), (181, 10, 2), (50, 0, 2), (50, 61, 2), (50, 10, 0), (50, 10, 13)):
             with self.assertRaises(ValueError):
                 Config(*args)
+
+
+class FinishTimePlannerTests(unittest.TestCase):
+    def setUp(self):
+        timezone = patch.dict(os.environ, TZ="Europe/Madrid")
+        timezone.start()
+        self.addCleanup(time.tzset)
+        self.addCleanup(timezone.stop)
+        time.tzset()
+
+    def test_fits_a_full_session_to_the_same_day(self):
+        now = datetime(2026, 12, 7, 19, 0)
+        plan = propose_until("21:00", now.timestamp())
+        self.assertEqual(plan.config, Config(50, 10, 2))
+        self.assertEqual(plan.finish_by, datetime(2026, 12, 7, 21, 0))
+        self.assertEqual(plan.estimated_finish, plan.finish_by)
+        self.assertEqual(plan.spare_minutes, 0)
+
+    def test_earlier_time_means_tomorrow(self):
+        plan = propose_until("0:00", datetime(2026, 12, 7, 23, 0).timestamp())
+        self.assertEqual(plan.config, Config(50, 10, 1))
+        self.assertEqual(plan.finish_by, datetime(2026, 12, 8, 0, 0))
+        self.assertEqual(plan.estimated_finish, plan.finish_by)
+
+    def test_partial_minute_cannot_extend_the_plan_past_deadline(self):
+        now = datetime(2026, 12, 7, 20, 30, 1)
+        plan = propose_until("21:00", now.timestamp())
+        self.assertEqual(plan.config, propose(29))
+        self.assertLessEqual(plan.estimated_finish, plan.finish_by)
+        self.assertEqual(plan.spare_minutes, 29 - plan.config.total_minutes)
+
+    def test_invalid_or_too_soon_time(self):
+        now = datetime(2026, 12, 7, 20, 58, 1).timestamp()
+        for value in ("", "9:5", "24:00", "20:60", "9:00 pm"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "24-hour time"):
+                propose_until(value, now)
+        for value in ("20:58", "20:59", "21:00"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "at least two minutes"):
+                propose_until(value, now)
+
+    def test_spring_clock_change_counts_elapsed_time(self):
+        now = datetime(2026, 3, 29, 1, 0).timestamp()
+        plan = propose_until("03:00", now)
+        self.assertEqual(plan.config, Config(50, 10, 1))
+        self.assertEqual(plan.estimated_finish, datetime(2026, 3, 29, 3, 0))
+        with self.assertRaisesRegex(ValueError, "skipped by a clock change"):
+            propose_until("02:30", now)
+
+    def test_fall_clock_change_uses_the_next_matching_occurrence(self):
+        now = datetime(2026, 10, 25, 2, 0)
+        for fold in (0, 1):
+            with self.subTest(fold=fold):
+                plan = propose_until("02:30", now.replace(fold=fold).timestamp())
+                self.assertEqual(plan.config, Config(25, 5, 1))
+                self.assertEqual(plan.finish_by.fold, fold)
+                self.assertEqual(plan.estimated_finish.fold, fold)
+
+    def test_clock_change_cannot_extend_the_planning_limit(self):
+        now = datetime(2026, 10, 24, 23, 30).timestamp()
+        with self.assertRaisesRegex(ValueError, "within the next 24 hours"):
+            propose_until("23:00", now)
 
 
 if __name__ == "__main__":
