@@ -1,4 +1,6 @@
 """Run in a graphical session with temporary XDG directories (see README)."""
+from datetime import datetime
+from functools import partial
 import tempfile
 from pathlib import Path
 import os
@@ -13,7 +15,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from simplepomodoro.app import Application, Window
-from simplepomodoro.core import Config
+from simplepomodoro.core import Config, propose_until
 from simplepomodoro.gallery import GallerySound
 from simplepomodoro.widget import LayerShell, SUMMARY_GAP_PX, widget_available
 
@@ -66,6 +68,30 @@ def main():
         assert window.timer.config == Config()
         assert not hasattr(window, "minimize_button")
         window.budget.set_value(60)
+        window.plan()
+        assert window.timer.config == Config(50, 10, 1)
+        assert "0 min spare" in window.plan_result.get_text()
+        window.plan_mode.set_selected(1)
+        assert window.plan_input.get_visible_child() == window.finish_time
+        assert window.finish_help.get_visible()
+        assert not window.plan_result.get_visible()
+        window.finish_time.set_text("24:00")
+        window.finish_time.emit("activate")
+        assert window.timer.config == Config(50, 10, 1)
+        assert window.plan_result.has_css_class("error")
+        window.finish_time.set_text("00:00")
+        now_seconds = datetime(2026, 12, 7, 22, 0).timestamp()
+        with patch("simplepomodoro.app.propose_until", partial(propose_until, now_seconds=now_seconds)):
+            window.finish_time.emit("activate")
+        assert window.timer.config == Config(50, 10, 2)
+        assert not window.plan_result.has_css_class("error")
+        assert "00:00 tomorrow" in window.plan_result.get_text()
+        assert "0 min spare" in window.plan_result.get_text()
+        window.plan_mode.set_selected(0)
+        assert window.plan_input.get_visible_child() == window.budget
+        assert not window.finish_help.get_visible()
+        assert not window.plan_result.get_visible()
+        assert window.budget.get_value_as_int() == 60
         window.plan()
         assert window.timer.config == Config(50, 10, 1)
         window.sound.set_active(False)

@@ -13,7 +13,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import cairo
 from .audio import Chimes
-from .core import Config, Timer, propose
+from .core import Config, MAX_PLAN_MINUTES, MIN_PLAN_MINUTES, Timer, propose, propose_until
 from .desktop import capture_for_widget, open_floating, restore_after_widget
 from .sounds import CountdownCues, SoundLibrary
 from .sound_settings import SoundSettings
@@ -134,17 +134,33 @@ class Window(Adw.ApplicationWindow):
 
         self.planner_card = self.card(settings_panel, "Have a time limit?")
         row = Gtk.Box(spacing=12)
-        row.append(label("Available minutes", "muted", hexpand=True, xalign=0))
-        self.budget = Gtk.SpinButton.new_with_range(2, 1440, 1)
-        self.budget.set_value(self.setting_int("budget", 120, 2, 1440))
+        self.plan_mode = Gtk.DropDown.new_from_strings(["Available minutes", "Finish time"])
+        self.plan_mode.set_hexpand(True)
+        self.plan_mode.update_property([Gtk.AccessibleProperty.LABEL], ["Plan by"])
+        row.append(self.plan_mode)
+        self.plan_input = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.budget = Gtk.SpinButton.new_with_range(MIN_PLAN_MINUTES, MAX_PLAN_MINUTES, 1)
+        self.budget.set_value(self.setting_int("budget", 120, MIN_PLAN_MINUTES, MAX_PLAN_MINUTES))
         self.budget.set_tooltip_text("Total time available, including all breaks")
-        row.append(self.budget)
+        self.budget.update_property([Gtk.AccessibleProperty.LABEL], ["Available minutes"])
+        self.plan_input.add_named(self.budget, "minutes")
+        self.finish_time = Gtk.Entry(placeholder_text="21:00", width_chars=5, max_width_chars=5)
+        self.finish_time.set_input_hints(Gtk.InputHints.NO_SPELLCHECK)
+        self.finish_time.update_property([Gtk.AccessibleProperty.LABEL], ["Finish time in 24-hour format"])
+        self.finish_time.connect("activate", self.plan)
+        self.plan_input.add_named(self.finish_time, "finish-time")
+        row.append(self.plan_input)
         fit = Gtk.Button(label="Find my rhythm")
         fit.connect("clicked", self.plan)
         row.append(fit)
         self.planner_card.append(row)
-        self.plan_result = label("A balanced suggestion based on a 50 / 10 rhythm.", "hint", wrap=True, xalign=0)
+        self.finish_help = label("Use 24-hour time. Earlier times mean tomorrow.", "hint", wrap=True, xalign=0, visible=False)
+        self.planner_card.append(self.finish_help)
+        self.plan_result = label("", "hint", wrap=True, xalign=0, visible=False)
         self.planner_card.append(self.plan_result)
+        self.plan_mode.connect("notify::selected", self.plan_mode_changed)
+        self.budget.connect("value-changed", self.clear_plan_result)
+        self.finish_time.connect("changed", self.clear_plan_result)
 
         alerts = self.card(settings_panel, "Gentle reminders")
         row = Gtk.Box(spacing=12)
@@ -179,6 +195,8 @@ class Window(Adw.ApplicationWindow):
         customize.connect("clicked", self.show_sound_settings)
         alerts.append(customize)
         alerts.append(label("The heads-up also appears on screen. 0 seconds turns it off.", "hint", wrap=True, xalign=0))
+        self.audio_status = label("", "hint", wrap=True, xalign=0, visible=False)
+        alerts.append(self.audio_status)
         self.set_content(outer)
         self.loading = False
         for widget in (self.work, self.rest, self.repetitions):
@@ -306,6 +324,7 @@ class Window(Adw.ApplicationWindow):
     def config_changed(self, *_):
         if getattr(self, "loading", False):
             return
+        self.clear_plan_result()
         self.timer.configure(Config(self.work.get_value_as_int(), self.rest.get_value_as_int(), self.repetitions.get_value_as_int()), self.warning.get_value_as_int())
         self.countdown_cues.reset()
         self.save_settings()
@@ -350,19 +369,60 @@ class Window(Adw.ApplicationWindow):
         sound = self.sound_library.resolve(selected, event)
         self.audio.play_choice(sound, self.volume.get_value(), 300 if event == "countdown" else None)
         if selected != sound.id:
-            self.plan_result.set_text("A selected sound is missing. Playing the built-in sound instead.")
+            self.audio_status.set_text("A selected sound is missing. Playing the built-in sound instead.")
+            self.audio_status.set_visible(True)
+
+    def clear_plan_result(self, *_):
+        self.plan_result.set_visible(False)
+
+    def plan_mode_changed(self, *_):
+        by_finish_time = self.plan_mode.get_selected() == 1
+        self.plan_input.set_visible_child_name("finish-time" if by_finish_time else "minutes")
+        self.finish_help.set_visible(by_finish_time)
+        self.clear_plan_result()
 
     def plan(self, *_):
-        budget = self.budget.get_value_as_int()
-        config = propose(budget)
+        if not self.planner_card.get_sensitive():
+            return
+        finish_plan = None
+        if self.plan_mode.get_selected() == 1:
+            try:
+                finish_plan = propose_until(self.finish_time.get_text())
+            except ValueError as error:
+                self.plan_result.set_text(str(error))
+                self.plan_result.add_css_class("error")
+                self.plan_result.set_visible(True)
+                return
+            config = finish_plan.config
+            spare = finish_plan.spare_minutes
+        else:
+            budget = self.budget.get_value_as_int()
+            config = propose(budget)
+            spare = budget - config.total_minutes
+
         self.loading = True
         self.work.set_value(config.work_minutes)
         self.rest.set_value(config.rest_minutes)
         self.repetitions.set_value(config.repetitions)
         self.loading = False
         self.config_changed()
-        spare = budget - config.total_minutes
-        self.plan_result.set_text(f"{config.work_minutes} min focus + {config.rest_minutes} min rest × {config.repetitions} rounds. {spare} min spare. Applied to your rhythm.")
+        rounds = "round" if config.repetitions == 1 else "rounds"
+        details = f"{config.work_minutes} min focus + {config.rest_minutes} min rest × {config.repetitions} {rounds}."
+        if finish_plan is not None:
+            today = finish_plan.planned_at.date()
+            estimate = finish_plan.estimated_finish
+            deadline = finish_plan.finish_by
+            estimate_day = "today" if estimate.date() == today else "tomorrow"
+            deadline_day = "today" if deadline.date() == today else "tomorrow"
+            details += (
+                f"\nEstimated finish {estimate:%H:%M} {estimate_day} from a {finish_plan.planned_at:%H:%M} start. "
+                f"{spare} min spare before {deadline:%H:%M} {deadline_day}."
+            )
+        else:
+            details += f" {spare} min spare. Applied to your rhythm."
+        self.plan_result.set_text(details)
+        self.plan_result.remove_css_class("error")
+        self.plan_result.set_visible(True)
 
     def toggle_timer(self, *_):
         self.stop_sound_preview()
@@ -412,8 +472,9 @@ class Window(Adw.ApplicationWindow):
         self.render()
         if self.audio.error and self.audio.error != self.audio_error_seen:
             self.audio_error_seen = self.audio.error
-            self.plan_result.set_text(self.audio.error + " Visual reminders remain active.")
-            self.plan_result.add_css_class("error")
+            self.audio_status.set_text(self.audio.error + " Visual reminders remain active.")
+            self.audio_status.add_css_class("error")
+            self.audio_status.set_visible(True)
         return GLib.SOURCE_CONTINUE
 
     def handle_events(self, events):

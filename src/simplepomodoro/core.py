@@ -1,7 +1,12 @@
 """Timer and planner logic; independent of GTK and real-time waits."""
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 import math
+import re
 import time
+
+MIN_PLAN_MINUTES = 2
+MAX_PLAN_MINUTES = 24 * 60
 
 
 @dataclass(frozen=True)
@@ -25,7 +30,7 @@ class Config:
 
 def propose(available_minutes):
     """Fit complete work/rest pairs; prefer 50/10 and little unused time."""
-    if not 2 <= available_minutes <= 1440:
+    if not MIN_PLAN_MINUTES <= available_minutes <= MAX_PLAN_MINUTES:
         raise ValueError("Available time must be between 2 and 1440 minutes.")
     candidates = []
     for work in range(1, 61):
@@ -45,6 +50,50 @@ def propose(available_minutes):
     if not candidates:
         return Config(available_minutes - 1, 1, 1)
     return min(candidates, key=lambda item: item[:3])[3]
+
+
+@dataclass(frozen=True)
+class FinishPlan:
+    config: Config
+    planned_at: datetime
+    finish_by: datetime
+    estimated_finish: datetime
+    spare_minutes: int
+
+
+def propose_until(clock_text, now_seconds=None):
+    """Fit a plan before a local clock time using whole elapsed minutes."""
+    match = re.fullmatch(r"([0-9]{1,2}):([0-9]{2})", clock_text.strip())
+    if match is None or int(match[1]) > 23 or int(match[2]) > 59:
+        raise ValueError("Enter a 24-hour time such as 21:00.")
+    hour, minute = map(int, match.groups())
+    now_seconds = time.time() if now_seconds is None else now_seconds
+    now = datetime.fromtimestamp(now_seconds)
+    finish_by = now.replace(hour=hour, minute=minute, second=0, microsecond=0, fold=0)
+    if (hour, minute) < (now.hour, now.minute):
+        finish_by += timedelta(days=1)
+
+    # A clock change can skip a local time or make it occur twice. Use the
+    # first occurrence at or after now and measure the budget in elapsed time.
+    candidates = (finish_by.replace(fold=fold).timestamp() for fold in (0, 1))
+    finish_times = [instant for instant in candidates if datetime.fromtimestamp(instant) == finish_by]
+    if not finish_times:
+        raise ValueError("That time is skipped by a clock change. Choose another finish time.")
+    finish_seconds = min((instant for instant in finish_times if instant >= now_seconds), default=now_seconds)
+    available_seconds = finish_seconds - now_seconds
+    if available_seconds < MIN_PLAN_MINUTES * 60:
+        raise ValueError("Allow at least two minutes for a focus block and a break.")
+    if available_seconds > MAX_PLAN_MINUTES * 60:
+        raise ValueError("Choose a finish time within the next 24 hours.")
+    available_minutes = int(available_seconds // 60)
+    config = propose(available_minutes)
+    return FinishPlan(
+        config,
+        now,
+        datetime.fromtimestamp(finish_seconds),
+        datetime.fromtimestamp(now_seconds + config.total_minutes * 60),
+        available_minutes - config.total_minutes,
+    )
 
 
 class Timer:
