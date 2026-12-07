@@ -1,6 +1,6 @@
-# Review plan for the next SimplePomodoro release
+# SimplePomodoro 0.2.0 feature review
 
-The review branches start from release 0.1.1 at `8d4cbec`. Each feature can be reviewed and approved independently.
+The review branches started from release 0.1.1 at `8d4cbec`. All three features were individually approved and integrated for 0.2.0.
 
 | Branch | Commit | Review scope | Status |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ The historical Quote of the Day protocol is RFC 865. The feature uses the ZenQuo
 
 ## Try each feature
 
-Run `./run.sh` from the feature's sibling worktree under `../SimplePomodoro-worktrees`. Close any other running SimplePomodoro instance before launching a branch. All versions share the application ID. The regular XDG preferences and saved session are used unless you set temporary XDG locations.
+The feature tests below also apply to the integrated release. Run `./run.sh` from the repository root or open the installed SimplePomodoro launcher. Close any earlier running instance first because the versions share the application ID.
 
 1. For docking, click the compact control in the title bar. Hover to show the timer, then press and hold the arrow. The timer should disappear before you move the pointer. Drag near each edge and release. The arrow should attach to the nearest edge on the normalized square and keep the same proportions when it rotates. On a landscape display, try releasing a quarter of the way from the left and one-third of the way down. The arrow should snap left. Move off and back to the arrow to reveal the timer toward the inside of the screen. Click to pin the summary and use its minimize control to bring the arrow back. Open the full timer, enter compact mode again, and check that the edge and position carry over. Dragging stays on the monitor where compact mode was opened. A fresh launch starts at top center. [Top-edge screenshot](screenshots/movable-dropdown-top.png) · [Left-edge screenshot](screenshots/movable-dropdown.png)
 2. For finish time, select **Finish time** under **Have a time limit?**, enter a future time such as `21:00`, and click **Find my rhythm**. Compare the applied focus, rest and round values with the estimated finish and spare time. Try an earlier time to check the tomorrow label and `24:00` to check invalid input. Switch back to **Available minutes** to verify its value. The estimate assumes a start at planning time and an uninterrupted session. [Finish-time planner screenshot](screenshots/finish-time-planner.png)
@@ -55,8 +55,10 @@ GTK logged an occasional frame-timing warning while remapping the arrow. The poi
 
 ZenQuotes returned a parseable live response during testing and timed out on subsequent attempts. The notification check for online content used a fixed test response.
 
-Run the unit suite from any worktree with `PYTHONPATH=src /usr/bin/python -m unittest discover -s tests -v`. Run GUI checks with `PYTHONPATH=src /usr/bin/python tests/gtk_smoke.py` from a Wayland graphical session with layer-shell support and gtk4-layer-shell installed.
+The integrated 0.2.0 checkout passed all 94 unit tests and the GTK smoke suite on isolated Hyprland and Sway.
 
-## Release gate
+Run the unit suite from the checkout with `PYTHONPATH=src /usr/bin/python -m unittest discover -s tests -v`. Run GUI checks with `PYTHONPATH=src /usr/bin/python tests/gtk_smoke.py` from a Wayland graphical session with layer-shell support and gtk4-layer-shell installed.
 
-Review each feature in its persistent sibling worktree before integration. After all selected features are approved, integrate the approved branches, verify the combined application and package, and update the release metadata and changelog. Upload and create a new annotated version tag in the agreed release sequence.
+## Integration
+
+All three features were approved before integration. See the [release guide](releasing.md) for the build, tag and publication steps.

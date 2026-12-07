@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Drag the compact timer to any usable monitor edge. It snaps flush and opens the summary inward.
+- Open Settings from the full-window gear to switch between aspect-ratio-aware and pixel-distance docking. A live preview shows how each mode chooses an edge.
+- Plan focus and rest rounds by an available duration or a local finish time, with an estimated finish and spare time.
+- Get a random quote in the session completion notification. Online quotes come from ZenQuotes, with bundled quotes available offline.
+
+Compact mode requires a Wayland compositor with layer-shell support and gtk4-layer-shell. Dock position is remembered for the current app run. Desktop notification presentation depends on your notification daemon.
+
 ## 0.1.1
 
 - Customize reminder sounds, preview countdowns, and download short licensed effects from Freesound.
