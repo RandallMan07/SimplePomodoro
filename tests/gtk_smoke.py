@@ -15,7 +15,83 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from simplepomodoro.app import Application, Window
 from simplepomodoro.core import Config
 from simplepomodoro.gallery import GallerySound
+from simplepomodoro.quotes import CompletionQuotes, OFFLINE_QUOTES, Quote
 from simplepomodoro.widget import LayerShell, SUMMARY_GAP_PX, widget_available
+
+
+def verify_completion_quotes(app, window):
+    with (
+        patch.object(app, "send_notification") as send,
+        patch.object(Gio.Notification, "new") as new,
+        patch.object(CompletionQuotes, "prefetch") as prefetch,
+        patch.object(window.completion_quotes, "take", return_value=Quote("Think it through.", "Example Author")) as take,
+    ):
+        window.work.set_value(1)
+        window.rest.set_value(1)
+        window.repetitions.set_value(1)
+        window.timer.clock = lambda: 0
+        window.toggle_timer()
+        prefetch.assert_called_once()
+        window.timer.clock = lambda: 60
+        window.tick()
+        new.assert_called_once_with("Time for a break")
+        new.return_value.set_body.assert_called_once_with("Round 1 of 1")
+        take.assert_not_called()
+        new.return_value.add_button.assert_not_called()
+        send.assert_called_once_with("phase-change", new.return_value)
+
+        new.reset_mock()
+        send.reset_mock()
+        window.timer.clock = lambda: 120
+        window.tick()
+        window.tick()
+        new.assert_called_once_with("Session complete")
+        new.return_value.set_body.assert_called_once_with(
+            "“Think it through.”\n— Example Author · ZenQuotes\nNicely done."
+        )
+        new.return_value.add_button.assert_called_once_with("ZenQuotes", "app.open-quote-source")
+        send.assert_called_once_with("phase-change", new.return_value)
+        take.assert_called_once()
+
+        # Closing and reopening a running session still prepares the next quote.
+        new.reset_mock()
+        send.reset_mock()
+        window.reset_timer()
+        window.toggle_timer()
+        window.close()
+        prefetch.reset_mock()
+        resumed = Window(app)
+        assert resumed.timer.running
+        prefetch.assert_called_once()
+        final_deadline = resumed.timer.deadline + 60
+        resumed.timer.clock = lambda: final_deadline
+        resumed.tick()
+        new.assert_called_once_with("Session complete")
+        body = new.return_value.set_body.call_args.args[0]
+        assert any(line in body for line in OFFLINE_QUOTES)
+        new.return_value.add_button.assert_not_called()
+        send.assert_called_once_with("phase-change", new.return_value)
+
+        resumed.reset_timer()
+        resumed.toggle_timer()
+        resumed.close()
+        state_path = resumed.session_store.path
+        state = json.loads(state_path.read_text())
+        state["saved_at_seconds"] -= 120
+        state_path.write_text(json.dumps(state))
+        prefetch.reset_mock()
+        send.reset_mock()
+        historical = Window(app)
+        assert historical.timer.finished
+        historical.tick()
+        send.assert_not_called()
+        prefetch.assert_not_called()
+        historical.close()
+
+    with patch.object(Gio.AppInfo, "launch_default_for_uri_async") as launch:
+        quote_app = Application()
+        quote_app.lookup_action("open-quote-source").activate(None)
+        launch.assert_called_once_with("https://zenquotes.io/")
 
 
 def main():
@@ -26,7 +102,8 @@ def main():
     with (tempfile.TemporaryDirectory(prefix="simplepomodoro-smoke-") as directory,
           patch("simplepomodoro.app.open_floating"),
           patch("simplepomodoro.app.capture_for_widget", lambda callback: callback(None)),
-          patch("simplepomodoro.app.restore_after_widget")):
+          patch("simplepomodoro.app.restore_after_widget"),
+          patch.object(CompletionQuotes, "prefetch")):
         def pump():
             context = GLib.MainContext.default()
             for _ in range(30):
@@ -402,8 +479,8 @@ def main():
             assert ended.get_visible()
             assert ended in app.get_windows()
             assert "idle test failure" in ended.persistence_status.get_text()
-        ended.close()
-        print("PASS: GTK construction, planner, sounds, gallery, theme reload, automatic session restoration and summary widget")
+        verify_completion_quotes(app, ended)
+        print("PASS: GTK construction, planner, sounds, gallery, theme reload, session restoration, summary widget and completion quotes")
     return 0
 
 
